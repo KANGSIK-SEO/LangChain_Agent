@@ -1,0 +1,9 @@
+venv/
+__pycache__/
+*.pyc
+downloads/*.jpg
+downloads/*.jpeg
+downloads/*.png
+server.log
+.env
+*.env

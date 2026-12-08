@@ -1,0 +1,13 @@
+langchain
+langchain-openai
+langchain-core
+python-dotenv
+requests
+Pillow
+torch
+torchvision
+qiskit
+qiskit-ibm-runtime
+numpy
+fastapi
+uvicorn[standard]
