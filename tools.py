@@ -6,6 +6,7 @@ Pipeline:
   3. quantum_analyze         - angle-encode those 2 numbers into a 2-qubit circuit and run it on
                                IBM Quantum Platform via Qiskit Runtime
 """
+
 from __future__ import annotations
 
 import os
@@ -13,8 +14,8 @@ import random
 from pathlib import Path
 
 import requests
-from PIL import Image
 from langchain_core.tools import tool
+from PIL import Image
 
 import state
 
@@ -28,10 +29,15 @@ COMMONS_CATEGORY = "Category:Art forgery"
 @tool
 def download_forgery_image() -> str:
     """Download exactly one art-forgery-related image from Wikimedia Commons
-    (category: Art forgery) to local disk and return the saved file path."""
-    state.log(f"Wikimedia Commons에서 '{COMMONS_CATEGORY}' 카테고리 조회 중...")
+    (category: Art forgery) to local disk and return the saved file path.
+    """
+    state.log(
+        f"Wikimedia Commons에서 '{COMMONS_CATEGORY}' 카테고리 조회 중..."
+    )
     session = requests.Session()
-    headers = {"User-Agent": "forgery-quantum-agent/0.1 (research/education use)"}
+    headers = {
+        "User-Agent": "forgery-quantum-agent/0.1 (research/education use)"
+    }
 
     resp = session.get(
         COMMONS_API,
@@ -49,7 +55,9 @@ def download_forgery_image() -> str:
     resp.raise_for_status()
     members = resp.json().get("query", {}).get("categorymembers", [])
     if not members:
-        raise RuntimeError(f"No files found in Commons category '{COMMONS_CATEGORY}'")
+        raise RuntimeError(
+            f"No files found in Commons category '{COMMONS_CATEGORY}'"
+        )
 
     random.shuffle(members)
     last_error = None
@@ -80,7 +88,9 @@ def download_forgery_image() -> str:
             img_resp = session.get(url, headers=headers, timeout=60)
             img_resp.raise_for_status()
 
-            safe_name = "".join(c if c.isalnum() or c in ".-_" else "_" for c in title)
+            safe_name = "".join(
+                c if c.isalnum() or c in ".-_" else "_" for c in title
+            )
             raw_path = DOWNLOAD_DIR / safe_name
 
             with open(raw_path, "wb") as f:
@@ -101,14 +111,17 @@ def download_forgery_image() -> str:
             last_error = exc
             continue
 
-    raise RuntimeError(f"Could not download any usable image from Commons: {last_error}")
+    raise RuntimeError(
+        f"Could not download any usable image from Commons: {last_error}"
+    )
 
 
 @tool
 def extract_cnn_features(image_path: str) -> str:
     """Run a pretrained ResNet18 CNN over the given image file and reduce its
     512-dim embedding down to exactly 2 numeric features, returned as
-    'feature_1,feature_2' normalized to roughly the [0, 1] range."""
+    'feature_1,feature_2' normalized to roughly the [0, 1] range.
+    """
     import torch
     from torchvision import models, transforms
 
@@ -122,7 +135,9 @@ def extract_cnn_features(image_path: str) -> str:
             transforms.Resize(256),
             transforms.CenterCrop(224),
             transforms.ToTensor(),
-            transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+            transforms.Normalize(
+                mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]
+            ),
         ]
     )
 
@@ -132,7 +147,9 @@ def extract_cnn_features(image_path: str) -> str:
     weights = models.ResNet18_Weights.DEFAULT
     model = models.resnet18(weights=weights)
     model.eval()
-    feature_extractor = torch.nn.Sequential(*list(model.children())[:-1])  # drop final FC
+    feature_extractor = torch.nn.Sequential(
+        *list(model.children())[:-1]
+    )  # drop final FC
 
     with torch.no_grad():
         embedding = feature_extractor(input_tensor).flatten()  # shape: (512,)
@@ -151,7 +168,9 @@ def extract_cnn_features(image_path: str) -> str:
     feature_1 = 1 / (1 + math.exp(-feature_1))
     feature_2 = 1 / (1 + math.exp(-feature_2))
 
-    state.log(f"CNN 특징 추출 완료: feature_1={feature_1:.6f}, feature_2={feature_2:.6f}")
+    state.log(
+        f"CNN 특징 추출 완료: feature_1={feature_1:.6f}, feature_2={feature_2:.6f}"
+    )
     return f"{feature_1:.6f},{feature_2:.6f}"
 
 
@@ -159,7 +178,8 @@ def extract_cnn_features(image_path: str) -> str:
 def quantum_analyze(features: str) -> str:
     """Encode two features ('f1,f2', each in [0,1]) as rotation angles on a
     2-qubit circuit and run it on IBM Quantum Platform via Qiskit Runtime.
-    Returns the measured bitstring counts and a simple derived verdict."""
+    Returns the measured bitstring counts and a simple derived verdict.
+    """
     import math
 
     from dotenv import load_dotenv
@@ -176,7 +196,9 @@ def quantum_analyze(features: str) -> str:
 
     f1_str, f2_str = (p.strip() for p in features.split(","))
     f1, f2 = float(f1_str), float(f2_str)
-    state.log(f"양자 회로 구성: RY(theta1={f1*math.pi:.3f}) q0, RY(theta2={f2*math.pi:.3f}) q1, CX(0,1)")
+    state.log(
+        f"양자 회로 구성: RY(theta1={f1 * math.pi:.3f}) q0, RY(theta2={f2 * math.pi:.3f}) q1, CX(0,1)"
+    )
 
     # Map each feature in [0,1] to a rotation angle in [0, pi].
     theta1 = f1 * math.pi
@@ -189,17 +211,23 @@ def quantum_analyze(features: str) -> str:
     qc.measure([0, 1], [0, 1])
 
     state.log("IBM Quantum Platform 접속 중 (channel=ibm_cloud)...")
-    service = QiskitRuntimeService(channel="ibm_cloud", token=token, instance=crn)
+    service = QiskitRuntimeService(
+        channel="ibm_cloud", token=token, instance=crn
+    )
     backend = service.least_busy(operational=True, simulator=False)
     state.log(f"least-busy 백엔드 선택: {backend.name}")
 
-    from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
+    from qiskit.transpiler.preset_passmanagers import (
+        generate_preset_pass_manager,
+    )
 
     pm = generate_preset_pass_manager(backend=backend, optimization_level=1)
     isa_circuit = pm.run(qc)
 
     sampler = SamplerV2(mode=backend)
-    state.log(f"{backend.name}에 잡 제출 (shots=1024). 큐 대기가 있을 수 있습니다...")
+    state.log(
+        f"{backend.name}에 잡 제출 (shots=1024). 큐 대기가 있을 수 있습니다..."
+    )
     job = sampler.run([isa_circuit], shots=1024)
     result = job.result()
     counts = result[0].data.c.get_counts()
@@ -210,7 +238,9 @@ def quantum_analyze(features: str) -> str:
     confidence = top_count / total
 
     verdict = (
-        "likely-forgery-signature" if top_bitstring in ("11", "01") else "likely-authentic-signature"
+        "likely-forgery-signature"
+        if top_bitstring in ("11", "01")
+        else "likely-authentic-signature"
     )
 
     return (
