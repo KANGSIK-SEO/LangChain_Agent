@@ -1,5 +1,7 @@
-"""LangChain tool-calling agent that orchestrates the 3-step pipeline:
-Wikimedia Commons forgery image -> CNN 2-feature extraction -> IBM Quantum analysis.
+"""Run the 3-step pipeline with a LangChain tool-calling agent.
+
+Wikimedia Commons forgery image -> CNN 2-feature extraction
+-> IBM Quantum analysis.
 """
 
 import os
@@ -21,10 +23,11 @@ SYSTEM_PROMPT = """You are an agent that must, in this exact order:
 Then write a short final summary (2-4 sentences, Korean) covering: which image was
 downloaded, the two CNN features, and the IBM Quantum Platform measurement result
 and heuristic verdict. Always call all three tools, in order, before answering.
-"""
+"""  # noqa: E501
 
 
 def build_agent():
+    """Connect the EXAONE chat model to the three pipeline tools."""
     llm = ChatOpenAI(
         model="k-exaone",
         api_key=os.environ["EXAONE_API_KEY"],
@@ -38,6 +41,10 @@ def build_agent():
 
 
 def run_pipeline() -> str:
+    """Run the whole pipeline once and return the final summary.
+
+    Progress, the result and errors are recorded in ``state`` for the web UI.
+    """
     state.reset()
     try:
         agent = build_agent()
@@ -47,7 +54,10 @@ def run_pipeline() -> str:
                 "messages": [
                     (
                         "user",
-                        "Wikimedia Commons의 위작(forgery) 이미지 1장을 분석 파이프라인에 태워줘.",
+                        (
+                            "Wikimedia Commons의 위작(forgery) 이미지 1장을 "
+                            "분석 파이프라인에 태워줘."
+                        ),
                     )
                 ]
             },

@@ -1,3 +1,5 @@
+"""FastAPI web UI that starts the pipeline and polls its progress."""
+
 import threading
 from pathlib import Path
 
@@ -99,16 +101,18 @@ poll();
 </script>
 </body>
 </html>
-"""
+"""  # noqa: E501
 
 
 @app.get("/", response_class=HTMLResponse)
 def index():
+    """Return the single-page UI."""
     return INDEX_HTML
 
 
 @app.post("/api/run")
 def api_run():
+    """Start the pipeline in a background thread unless one is running."""
     snap = state.snapshot()
     if snap["status"] == "running":
         return JSONResponse({"started": False, "reason": "already running"})
@@ -119,11 +123,13 @@ def api_run():
 
 @app.get("/api/status")
 def api_status():
+    """Return the current run state as JSON."""
     return JSONResponse(state.snapshot())
 
 
 @app.get("/api/image")
 def api_image():
+    """Return the downloaded sample image, or 404 if there is none."""
     if not IMAGE_PATH.exists():
         return Response(status_code=404)
     return FileResponse(IMAGE_PATH, media_type="image/jpeg")

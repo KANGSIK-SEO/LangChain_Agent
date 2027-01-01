@@ -1,14 +1,20 @@
 """Tools for the forgery-image quantum-feature analysis agent.
 
 Pipeline:
-  1. download_forgery_image - fetch one forgery-related artwork image from Wikimedia Commons
-  2. extract_cnn_features    - run a pretrained CNN (ResNet18) and reduce its embedding to 2 numbers
-  3. quantum_analyze         - angle-encode those 2 numbers into a 2-qubit circuit and run it on
-                               IBM Quantum Platform via Qiskit Runtime
+  1. download_forgery_image - fetch one forgery-related artwork image
+     from Wikimedia Commons
+  2. extract_cnn_features - run a pretrained CNN (ResNet18) and reduce its
+     embedding to 2 numbers
+  3. quantum_analyze - angle-encode those 2 numbers into a 2-qubit circuit
+     and run it on IBM Quantum Platform via Qiskit Runtime
+
+The docstring of each @tool function is the prompt the LLM reads, so its
+text and line breaks are kept as they are.
 """
 
 from __future__ import annotations
 
+import math
 import os
 import random
 from pathlib import Path
@@ -26,11 +32,57 @@ COMMONS_API = "https://commons.wikimedia.org/w/api.php"
 COMMONS_CATEGORY = "Category:Art forgery"
 
 
+def _find_image_url(
+    session: requests.Session, headers: dict[str, str], title: str
+) -> str | None:
+    """Return the file's URL, or None if it is not a raster image."""
+    response = session.get(
+        COMMONS_API,
+        params={
+            "action": "query",
+            "titles": title,
+            "prop": "imageinfo",
+            "iiprop": "url|mime",
+            "format": "json",
+        },
+        headers=headers,
+        timeout=30,
+    )
+    response.raise_for_status()
+    pages = response.json()["query"]["pages"]
+    page = next(iter(pages.values()))
+    imageinfo = page["imageinfo"][0]
+    mime = imageinfo.get("mime", "")
+    url = imageinfo["url"]
+    if not mime.startswith("image/") or mime == "image/svg+xml":
+        return None
+    return url
+
+
+def _save_as_jpeg(
+    session: requests.Session, headers: dict[str, str], title: str, url: str
+) -> Path:
+    """Download one image and save it as downloads/forgery_sample.jpg."""
+    response = session.get(url, headers=headers, timeout=60)
+    response.raise_for_status()
+
+    safe_name = "".join(c if c.isalnum() or c in ".-_" else "_" for c in title)
+    raw_path = DOWNLOAD_DIR / safe_name
+    raw_path.write_bytes(response.content)
+
+    # Normalize to RGB JPEG so the CNN step can load it reliably.
+    out_path = DOWNLOAD_DIR / "forgery_sample.jpg"
+    with Image.open(raw_path) as im:
+        im.convert("RGB").save(out_path, "JPEG", quality=92)
+    raw_path.unlink(missing_ok=True)
+    return out_path
+
+
 @tool
 def download_forgery_image() -> str:
     """Download exactly one art-forgery-related image from Wikimedia Commons
     (category: Art forgery) to local disk and return the saved file path.
-    """
+    """  # noqa: D205
     state.log(
         f"Wikimedia Commons에서 '{COMMONS_CATEGORY}' 카테고리 조회 중..."
     )
@@ -64,44 +116,10 @@ def download_forgery_image() -> str:
     for member in members:
         title = member["title"]
         try:
-            info_resp = session.get(
-                COMMONS_API,
-                params={
-                    "action": "query",
-                    "titles": title,
-                    "prop": "imageinfo",
-                    "iiprop": "url|mime",
-                    "format": "json",
-                },
-                headers=headers,
-                timeout=30,
-            )
-            info_resp.raise_for_status()
-            pages = info_resp.json()["query"]["pages"]
-            page = next(iter(pages.values()))
-            imageinfo = page["imageinfo"][0]
-            mime = imageinfo.get("mime", "")
-            url = imageinfo["url"]
-            if not mime.startswith("image/") or mime == "image/svg+xml":
+            url = _find_image_url(session, headers, title)
+            if url is None:
                 continue  # skip non-raster files, SVG logos, etc.
-
-            img_resp = session.get(url, headers=headers, timeout=60)
-            img_resp.raise_for_status()
-
-            safe_name = "".join(
-                c if c.isalnum() or c in ".-_" else "_" for c in title
-            )
-            raw_path = DOWNLOAD_DIR / safe_name
-
-            with open(raw_path, "wb") as f:
-                f.write(img_resp.content)
-
-            # Normalize to RGB JPEG so the CNN step can load it reliably.
-            out_path = DOWNLOAD_DIR / "forgery_sample.jpg"
-            with Image.open(raw_path) as im:
-                im.convert("RGB").save(out_path, "JPEG", quality=92)
-            raw_path.unlink(missing_ok=True)
-
+            out_path = _save_as_jpeg(session, headers, title, url)
             state.log(f"이미지 다운로드 완료: '{title}' -> {out_path}")
             return (
                 f"Downloaded Commons file '{title}' -> {out_path} "
@@ -121,7 +139,7 @@ def extract_cnn_features(image_path: str) -> str:
     """Run a pretrained ResNet18 CNN over the given image file and reduce its
     512-dim embedding down to exactly 2 numeric features, returned as
     'feature_1,feature_2' normalized to roughly the [0, 1] range.
-    """
+    """  # noqa: D205
     import torch
     from torchvision import models, transforms
 
@@ -147,9 +165,8 @@ def extract_cnn_features(image_path: str) -> str:
     weights = models.ResNet18_Weights.DEFAULT
     model = models.resnet18(weights=weights)
     model.eval()
-    feature_extractor = torch.nn.Sequential(
-        *list(model.children())[:-1]
-    )  # drop final FC
+    # drop final FC
+    feature_extractor = torch.nn.Sequential(*list(model.children())[:-1])
 
     with torch.no_grad():
         embedding = feature_extractor(input_tensor).flatten()  # shape: (512,)
@@ -163,13 +180,12 @@ def extract_cnn_features(image_path: str) -> str:
 
     # Squash with sigmoid so both features land in (0, 1), independent of
     # the particular image's raw activation scale.
-    import math
-
     feature_1 = 1 / (1 + math.exp(-feature_1))
     feature_2 = 1 / (1 + math.exp(-feature_2))
 
     state.log(
-        f"CNN 특징 추출 완료: feature_1={feature_1:.6f}, feature_2={feature_2:.6f}"
+        f"CNN 특징 추출 완료: feature_1={feature_1:.6f}, "
+        f"feature_2={feature_2:.6f}"
     )
     return f"{feature_1:.6f},{feature_2:.6f}"
 
@@ -179,9 +195,7 @@ def quantum_analyze(features: str) -> str:
     """Encode two features ('f1,f2', each in [0,1]) as rotation angles on a
     2-qubit circuit and run it on IBM Quantum Platform via Qiskit Runtime.
     Returns the measured bitstring counts and a simple derived verdict.
-    """
-    import math
-
+    """  # noqa: D205
     from dotenv import load_dotenv
     from qiskit import QuantumCircuit
     from qiskit_ibm_runtime import QiskitRuntimeService, SamplerV2
@@ -191,13 +205,15 @@ def quantum_analyze(features: str) -> str:
     crn = os.environ.get("IBM_QUANTUM_CRN")
     if not token or not crn:
         raise RuntimeError(
-            "IBM_QUANTUM_API_KEY / IBM_QUANTUM_CRN not set in /Users/kangsikseo/Desktop/.env"
+            "IBM_QUANTUM_API_KEY / IBM_QUANTUM_CRN not set in "
+            "/Users/kangsikseo/Desktop/.env"
         )
 
     f1_str, f2_str = (p.strip() for p in features.split(","))
     f1, f2 = float(f1_str), float(f2_str)
     state.log(
-        f"양자 회로 구성: RY(theta1={f1 * math.pi:.3f}) q0, RY(theta2={f2 * math.pi:.3f}) q1, CX(0,1)"
+        f"양자 회로 구성: RY(theta1={f1 * math.pi:.3f}) q0, "
+        f"RY(theta2={f2 * math.pi:.3f}) q1, CX(0,1)"
     )
 
     # Map each feature in [0,1] to a rotation angle in [0, pi].
@@ -247,5 +263,6 @@ def quantum_analyze(features: str) -> str:
         f"backend={backend.name}, counts={counts}, "
         f"dominant_state={top_bitstring} ({confidence:.1%}), "
         f"heuristic_verdict={verdict} "
-        f"(NOTE: this 2-qubit toy circuit is a demo, not a validated forgery detector)"
+        "(NOTE: this 2-qubit toy circuit is a demo, not a "
+        "validated forgery detector)"
     )
